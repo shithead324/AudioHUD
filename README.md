@@ -17,6 +17,8 @@ Transparent, click-through, always-on-top audio visualizer (bars on opposite scr
   (0 = full scale, -90 = almost silent, default -50). Each bar only reacts while its own frequency band is
   louder than the threshold. The threshold is independent of *Sensitivity*; if nothing moves,
   lower it (e.g. -60); if everything moves, raise it (e.g. -35).
+- **Glow**: Whole Egde glow, Separate bar glow, Off (Default is off), strength and size can be adjusted individually.
+  2 Extra Options: Glow pulses with the sound, Custom separate color for glow.
 - Settings are saved to `%APPDATA%\AudioHUD\config.ini`.
 - If it ever crashes, details go to `%APPDATA%\AudioHUD\crash.log`.
 
