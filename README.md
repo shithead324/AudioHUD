@@ -23,5 +23,3 @@ Transparent, click-through, always-on-top audio visualizer (bars on opposite scr
 If the build complains about the manifest, delete `build.rs` and the
 `[build-dependencies]` section of Cargo.toml (only the look of the settings window changes).
 
-### Checksum (SHA-256)
-`7242E648419A023AA5471571564B67BC9EEEA0DADB70AA69EF44E63FFD110498`
