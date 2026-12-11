@@ -21,6 +21,8 @@ static UI_HWND: AtomicIsize = AtomicIsize::new(0);
 
 thread_local! {
     static FONT: Cell<isize> = const { Cell::new(0) };
+    /// X offset of the column being built.
+    static COL: Cell<i32> = const { Cell::new(0) };
 }
 
 // Control IDs
@@ -33,7 +35,10 @@ const ID_MIC: i32 = 113;
 const ID_MODE: i32 = 114;
 const ID_AUTOSTART: i32 = 115;
 const ID_GATE: i32 = 116;
-// 120..=130 are the numeric text boxes (keep them contiguous, see `is_field`).
+const ID_GLOWPULSE: i32 = 117;
+const ID_GLOWOWN: i32 = 118;
+const ID_GLOWMODE: i32 = 119;
+// 120..=133 are the numeric text boxes (keep them contiguous, see `is_field`).
 const ID_BARS: i32 = 120;
 const ID_LEN: i32 = 121;
 const ID_GAP: i32 = 122;
@@ -45,8 +50,11 @@ const ID_SPEED: i32 = 127;
 const ID_FMIN: i32 = 128;
 const ID_FMAX: i32 = 129;
 const ID_GATEDB: i32 = 130;
-const ID_SW0: i32 = 140; // 140..=145 color swatches
-const ID_SW5: i32 = 145;
+const ID_GLOWSIZE: i32 = 131;
+const ID_GLOWSTR: i32 = 132;
+const ID_REPICK: i32 = 133;
+const ID_SW0: i32 = 140; // 140..=146 color swatches (146 = glow)
+const ID_SW6: i32 = 146;
 
 // Win32 values not re-exported conveniently by the windows crate.
 const EM_SETSEL: u32 = 0x00B1;
@@ -118,7 +126,7 @@ pub fn open() {
         let mut rc = RECT {
             left: 0,
             top: 0,
-            right: sc(420),
+            right: sc(836),
             bottom: sc(632),
         };
         let _ = AdjustWindowRect(&mut rc, style, false);
@@ -248,7 +256,7 @@ unsafe fn ctl_ex(
         class,
         PCWSTR(t.as_ptr()),
         WINDOW_STYLE(style | WS_CHILD.0 | WS_VISIBLE.0),
-        sc(x),
+        sc(x + COL.with(|c| c.get())),
         sc(y),
         sc(w),
         sc(h),
@@ -314,7 +322,7 @@ unsafe fn checkbox(parent: HWND, y: i32, id: i32, text: &str, checked: bool) {
 
 /// The text boxes are the controls with ids ID_BARS..=ID_GATEDB.
 fn is_field(id: i32) -> bool {
-    (ID_BARS..=ID_GATEDB).contains(&id)
+    (ID_BARS..=ID_REPICK).contains(&id)
 }
 
 /// Unit + allowed range shown to the right of a text box.
@@ -330,6 +338,9 @@ fn hint(id: i32) -> String {
         ID_SPEED => "(1 to 100)".into(),
         ID_FMIN | ID_FMAX => format!("Hz ({FREQ_LOW} to {FREQ_HIGH})"),
         ID_GATEDB => format!("dB ({GATE_DB_MIN} to 0)"),
+        ID_GLOWSIZE => "px (4 to 100)".into(),
+        ID_GLOWSTR => "% (1 to 100)".into(),
+        ID_REPICK => "% of length (0 to 50)".into(),
         _ => String::new(),
     }
 }
@@ -347,6 +358,9 @@ fn field_get(s: &Settings, id: i32) -> i32 {
         ID_FMIN => s.freq_min as i32,
         ID_FMAX => s.freq_max as i32,
         ID_GATEDB => s.gate_db,
+        ID_GLOWSIZE => s.glow_size as i32,
+        ID_GLOWSTR => s.glow_strength as i32,
+        ID_REPICK => s.repick_pct as i32,
         _ => 0,
     }
 }
@@ -374,6 +388,9 @@ fn field_set(s: &mut Settings, id: i32, v: i32) {
             s.freq_max = u.max(lo).min(FREQ_HIGH);
         }
         ID_GATEDB => s.gate_db = v,
+        ID_GLOWSIZE => s.glow_size = u,
+        ID_GLOWSTR => s.glow_strength = u,
+        ID_REPICK => s.repick_pct = u,
         _ => {}
     }
 }
@@ -416,7 +433,7 @@ unsafe fn field_text(hwnd: HWND, id: i32) -> Option<String> {
 /// shows clamping, and reverts text that wasn't a valid number).
 unsafe fn refresh_fields(hwnd: HWND) {
     let st = settings::get();
-    for id in ID_BARS..=ID_GATEDB {
+    for id in ID_BARS..=ID_REPICK {
         let want = field_get(&st, id).to_string();
         if field_text(hwnd, id).as_deref() != Some(want.as_str()) {
             let t = wide(&want);
@@ -531,11 +548,12 @@ unsafe fn build(hwnd: HWND) {
         hwnd,
         row(13),
         ID_MODE,
-        &["Gradient", "RGB flow", "Per-bar colors (c1, c2, c1, c2 ...)"],
+        &["Gradient", "RGB flow", "Per-bar colors (c1, c2, c1, c2 ...)", "Random (changes when a bar drops)"],
         match st.color_mode {
             ColorMode::Gradient => 0,
             ColorMode::RgbFlow => 1,
             ColorMode::Palette => 2,
+            ColorMode::Random => 3,
         },
     );
     numbox(hwnd, row(14), ID_COLCOUNT, "Number of colors");
@@ -570,6 +588,19 @@ unsafe fn build(hwnd: HWND) {
         -1,
     );
 
+    // Right column: glow and random colors.
+    COL.with(|c| c.set(416));
+    label(hwnd, "Edge glow", row(0));
+    combo(hwnd, row(0), ID_GLOWMODE, &["Off", "Around each bar", "Whole edge"], st.glow_mode as usize);
+    numbox(hwnd, row(1), ID_GLOWSIZE, "Glow size");
+    numbox(hwnd, row(2), ID_GLOWSTR, "Glow strength");
+    checkbox(hwnd, row(3), ID_GLOWPULSE, "Glow pulses with the sound", st.glow_pulse);
+    checkbox(hwnd, row(4), ID_GLOWOWN, "Use one custom glow color", st.glow_own);
+    label(hwnd, "Glow color", row(5));
+    ctl(hwnd, w!("BUTTON"), "", BS_OWNERDRAW as u32 | WS_TABSTOP.0, 150, row(5), 36, 26, ID_SW6);
+    numbox(hwnd, row(7), ID_REPICK, "Random: re-pick at");
+    COL.with(|c| c.set(0));
+
     update_enabled(hwnd);
 }
 
@@ -591,6 +622,15 @@ unsafe fn update_enabled(hwnd: HWND) {
     set(ID_COLCOUNT, uses_palette);
     set(ID_SPEED, !uses_palette);
     set(ID_GATEDB, st.gate);
+    let glow = st.glow_mode != 0;
+    for id in [ID_GLOWSIZE, ID_GLOWSTR, ID_GLOWPULSE, ID_GLOWOWN] {
+        set(id, glow);
+    }
+    set(ID_SW6, glow && st.glow_own);
+    set(ID_REPICK, st.color_mode == ColorMode::Random);
+    if let Ok(h) = GetDlgItem(Some(hwnd), ID_SW6) {
+        let _ = InvalidateRect(Some(h), None, true);
+    }
     for i in 0..6 {
         if let Ok(h) = GetDlgItem(Some(hwnd), ID_SW0 + i) {
             let _ = ShowWindow(h, if (i as u32) < st.color_count { SW_SHOW } else { SW_HIDE });
@@ -673,6 +713,7 @@ unsafe fn on_command(hwnd: HWND, wp: WPARAM, _lp: LPARAM) {
             let v = match combo_sel(hwnd, id) {
                 1 => ColorMode::RgbFlow,
                 2 => ColorMode::Palette,
+                3 => ColorMode::Random,
                 _ => ColorMode::Gradient,
             };
             settings::update(|s| s.color_mode = v);
@@ -701,7 +742,25 @@ unsafe fn on_command(hwnd: HWND, wp: WPARAM, _lp: LPARAM) {
             settings::apply_autostart(v);
             mark_dirty(hwnd);
         }
-        ID_SW0..=ID_SW5 if code == BN_CLICKED => {
+        ID_GLOWMODE if code == CBN_SELCHANGE => {
+            let v = combo_sel(hwnd, id).clamp(0, 2) as u8;
+            settings::update(|s| s.glow_mode = v);
+            update_enabled(hwnd);
+            mark_dirty(hwnd);
+        }
+        ID_GLOWPULSE | ID_GLOWOWN if code == BN_CLICKED => {
+            let v = checked(hwnd, id);
+            settings::update(|s| {
+                if id == ID_GLOWPULSE {
+                    s.glow_pulse = v;
+                } else {
+                    s.glow_own = v;
+                }
+            });
+            update_enabled(hwnd);
+            mark_dirty(hwnd);
+        }
+        ID_SW0..=ID_SW6 if code == BN_CLICKED => {
             pick_color(hwnd, (id - ID_SW0) as usize);
         }
         _ => {}
@@ -732,7 +791,7 @@ unsafe fn pick_color(hwnd: HWND, index: usize) {
 unsafe fn draw_swatch(lp: LPARAM) {
     let dis = &*(lp.0 as *const DRAWITEMSTRUCT);
     let id = dis.CtlID as i32;
-    if !(ID_SW0..=ID_SW5).contains(&id) {
+    if !(ID_SW0..=ID_SW6).contains(&id) {
         return;
     }
     let index = (id - ID_SW0) as usize;

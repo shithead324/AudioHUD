@@ -19,6 +19,8 @@ pub enum ColorMode {
     RgbFlow,
     /// Bar 1 = color 1, bar 2 = color 2, ... then repeats (c1, c2, c1, c2 / c1, c2, c3 ...).
     Palette,
+    /// Each bar takes a random color from the set, re-picked when it drops.
+    Random,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +51,15 @@ pub struct Settings {
     pub mic: bool,
     pub color_mode: ColorMode,
     /// 0xRRGGBB
-    pub colors: [u32; 6],
+    /// Index 6 is the custom glow color.
+    pub colors: [u32; 7],
+    /// 0 = off, 1 = around each bar, 2 = whole edge
+    pub glow_mode: u8,
+    pub glow_size: u32,
+    pub glow_strength: u32,
+    pub glow_pulse: bool,
+    pub glow_own: bool,
+    pub repick_pct: u32,
     pub color_count: u32,
     pub rgb_speed: u32,
     pub autostart: bool,
@@ -72,7 +82,13 @@ impl Settings {
         gate_db: -50,
         mic: true,
         color_mode: ColorMode::Gradient,
-        colors: [0x00E5FF, 0xFF2BD6, 0xFFD400, 0x7CFF4D, 0xFF5A36, 0x6A5CFF],
+        colors: [0x00E5FF, 0xFF2BD6, 0xFFD400, 0x7CFF4D, 0xFF5A36, 0x6A5CFF, 0x00E5FF],
+        glow_mode: 0,
+        glow_size: 30,
+        glow_strength: 30,
+        glow_pulse: true,
+        glow_own: false,
+        repick_pct: 5,
         color_count: 2,
         rgb_speed: 25,
         autostart: false,
@@ -91,6 +107,10 @@ impl Settings {
         self.gate_db = self.gate_db.clamp(GATE_DB_MIN, 0);
         self.color_count = self.color_count.clamp(2, 6);
         self.rgb_speed = self.rgb_speed.clamp(1, 100);
+        self.glow_mode = self.glow_mode.min(2);
+        self.glow_size = self.glow_size.clamp(4, 100);
+        self.glow_strength = self.glow_strength.clamp(1, 100);
+        self.repick_pct = self.repick_pct.min(50);
         for c in self.colors.iter_mut() {
             *c &= 0xFF_FFFF;
         }
@@ -128,6 +148,7 @@ pub fn save() {
         ColorMode::Gradient => "gradient",
         ColorMode::RgbFlow => "rgb",
         ColorMode::Palette => "palette",
+        ColorMode::Random => "random",
     };
     let colors: Vec<String> = s.colors.iter().map(|c| format!("{:06X}", c)).collect();
     let text = format!(
@@ -136,7 +157,11 @@ pub fn save() {
         s.sensitivity, s.smoothing_ms, s.freq_min, s.freq_max, s.gate, s.gate_db, s.mic, mode, colors.join(","), s.color_count,
         s.rgb_speed, s.autostart
     );
-    let _ = std::fs::write(path(), text);
+    let glow = format!(
+        "glow_mode={}\nglow_size={}\nglow_strength={}\nglow_pulse={}\nglow_own={}\nrepick_pct={}\n",
+        s.glow_mode, s.glow_size, s.glow_strength, s.glow_pulse, s.glow_own, s.repick_pct
+    );
+    let _ = std::fs::write(path(), text + &glow);
 }
 
 pub fn load() {
@@ -171,11 +196,12 @@ pub fn load() {
                     s.color_mode = match v {
                         "rgb" => ColorMode::RgbFlow,
                         "palette" => ColorMode::Palette,
+                        "random" => ColorMode::Random,
                         _ => ColorMode::Gradient,
                     }
                 }
                 "colors" => {
-                    for (i, part) in v.split(',').enumerate().take(6) {
+                    for (i, part) in v.split(',').enumerate().take(7) {
                         if let Ok(c) = u32::from_str_radix(part.trim(), 16) {
                             s.colors[i] = c;
                         }
@@ -184,6 +210,12 @@ pub fn load() {
                 "color_count" => num.map(|n| s.color_count = n).unwrap_or(()),
                 "rgb_speed" => num.map(|n| s.rgb_speed = n).unwrap_or(()),
                 "autostart" => flag.map(|b| s.autostart = b).unwrap_or(()),
+                "glow_mode" => num.map(|n| s.glow_mode = n.min(2) as u8).unwrap_or(()),
+                "glow_size" => num.map(|n| s.glow_size = n).unwrap_or(()),
+                "glow_strength" => num.map(|n| s.glow_strength = n).unwrap_or(()),
+                "glow_pulse" => flag.map(|b| s.glow_pulse = b).unwrap_or(()),
+                "glow_own" => flag.map(|b| s.glow_own = b).unwrap_or(()),
+                "repick_pct" => num.map(|n| s.repick_pct = n).unwrap_or(()),
                 _ => {}
             }
         }
